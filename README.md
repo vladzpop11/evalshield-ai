@@ -297,7 +297,48 @@ Visit [http://localhost:8080/index.html?mode=simulation](http://localhost:8080/i
 
 ---
 
-## 5. Running the Test Suites
+## 5. Agent and Repository Tools
+
+The repository includes project-scoped agent skills, browser automation, repository packing, and Context7 documentation lookup. Node.js 20+ is required.
+
+| Upstream repository | Workspace use |
+| --- | --- |
+| [`vercel-labs/skills`](https://github.com/vercel-labs/skills) | Local CLI for installing and managing skills |
+| [`khasky/awesome-agent-skills`](https://github.com/khasky/awesome-agent-skills) | Code review, security audit, and test writing skills |
+| [`microsoft/playwright-cli`](https://github.com/microsoft/playwright-cli) | Interactive browser control for coding agents, alongside the existing Playwright Test suite |
+| [`upstash/context7`](https://github.com/upstash/context7) | Project-scoped MCP documentation lookup |
+| [`yamadashy/repomix`](https://github.com/yamadashy/repomix) | Packs repository files into an AI-friendly output |
+
+Install the root tools and the E2E dependencies after cloning:
+
+```bash
+npm ci
+npm --prefix tests/e2e_ui ci
+```
+
+The selected skills from `khasky/awesome-agent-skills` are code review, security audit, and test writing. Install or refresh them with `npm run skills:install`; list the project skills with `npm run skills:list`. Recreate the Playwright CLI skill with `npm run playwright:skill`. Skills are stored under `.agents/skills/` for Codex and other compatible agents.
+
+The project-scoped Codex config in `.codex/config.toml` connects Context7's public MCP endpoint with only its documentation lookup tools enabled. Trust this repository in Codex and restart the agent session to load it. Use Context7 when checking current library or framework documentation.
+
+Pack the repository into an AI-friendly Markdown file with Repomix:
+
+```bash
+npm run repomix -- --compress --output repomix-output.md
+```
+
+Use the Playwright CLI from the E2E package, for example:
+
+```bash
+npm --prefix tests/e2e_ui run browser -- open http://127.0.0.1:8080/index.html?mode=simulation
+npm --prefix tests/e2e_ui run browser -- snapshot
+npm --prefix tests/e2e_ui run browser -- close
+```
+
+Start the local dashboard server from the repository root before opening that URL. Playwright CLI session artifacts are ignored by Git.
+
+---
+
+## 6. Running the Test Suites
 
 ### Full Suite Run (109 Automated Tests)
 ```bash
@@ -345,7 +386,7 @@ Validates:
 
 ---
 
-## 6. Docker Orchestration
+## 7. Docker Orchestration
 
 Run the multi-service stack for local development/demo use:
 
@@ -371,7 +412,7 @@ docker compose -f docker/docker-compose.yml down -v
 
 ---
 
-## 7. Quality Gates & SLA Thresholds
+## 8. Quality Gates & SLA Thresholds
 
 | Metric | Target SLA | Test Enforcement | Status |
 | :--- | :--- | :--- | :--- |

@@ -15,6 +15,7 @@ tests/e2e_ui/node_modules/
 tests/e2e_ui/playwright-report/
 tests/e2e_ui/test-results/
 .last-run.json
+repomix-output.*
 
 # Test & Coverage artifacts
 .pytest_cache/
@@ -29,3 +30,5 @@ mlruns/
 # Operating System files
 .DS_Store
 Thumbs.db
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

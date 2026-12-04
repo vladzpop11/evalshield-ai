@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "awesome-code-review": {
+      "commit": "994683b40803a74bbc7791f1cd6c8ae342a523ce",
+      "computedHash": "afdffd44af64dced4269ca5f83d50ecf7b2329ab02156434fe9940a39f4d023a",
+      "skillPath": "skills/awesome-code-review/SKILL.md",
+      "source": "khasky/awesome-agent-skills",
+      "sourceType": "github"
+    },
+    "awesome-security-audit": {
+      "commit": "994683b40803a74bbc7791f1cd6c8ae342a523ce",
+      "computedHash": "2ce8cce502d636ea91f72347f0afbc3d6d52dbe0fb7d2a4aeaf3b1805ea13424",
+      "skillPath": "skills/awesome-security-audit/SKILL.md",
+      "source": "khasky/awesome-agent-skills",
+      "sourceType": "github"
+    },
+    "awesome-test-writing": {
+      "commit": "994683b40803a74bbc7791f1cd6c8ae342a523ce",
+      "computedHash": "6c300fb23229f356fc4905887b00cf8a301b636a4c1c5eeb56198715c063de56",
+      "skillPath": "skills/awesome-test-writing/SKILL.md",
+      "source": "khasky/awesome-agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
