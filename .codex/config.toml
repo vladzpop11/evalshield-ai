@@ -1,3 +1,7 @@
 [mcp_servers.context7]
 url = "https://mcp.context7.com/mcp"
 enabled_tools = ["resolve-library-id", "query-docs"]
+
+[mcp_servers.github]
+url = "https://api.githubcopilot.com/mcp/"
+http_headers = { "X-MCP-Toolsets" = "repos,issues,pull_requests", "X-MCP-Readonly" = "true" }

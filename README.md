@@ -318,7 +318,9 @@ npm --prefix tests/e2e_ui ci
 
 The selected skills from `khasky/awesome-agent-skills` are code review, security audit, and test writing. Install or refresh them with `npm run skills:install`; list the project skills with `npm run skills:list`. Recreate the Playwright CLI skill with `npm run playwright:skill`. Skills are stored under `.agents/skills/` for Codex and other compatible agents.
 
-The project-scoped Codex config in `.codex/config.toml` connects Context7's public MCP endpoint with only its documentation lookup tools enabled. Trust this repository in Codex and restart the agent session to load it. Use Context7 when checking current library or framework documentation.
+The project-scoped Codex config in `.codex/config.toml` connects Context7's public MCP endpoint with only its documentation lookup tools enabled. It also connects GitHub MCP for repository, issue, and pull request reads; its server-side read-only filter disables write tools. Sign in to GitHub when Codex prompts, trust this repository, then restart the agent session to load the servers. The GitHub server can read whatever repositories your account can access. Use Context7 when checking current library or framework documentation.
+
+The `evalshield-guardrail-review` skill adds this repository's safety invariants to the generic code-review skill. To enable automated pull request reviews, add an `OPENAI_API_KEY` Actions secret in the repository settings. The workflow at `.github/workflows/codex-review.yml` runs Codex with read-only repository access, then posts its output from a separate job with pull-request comment permission. Runs without the secret are skipped with a workflow summary notice; fork pull requests do not receive repository secrets, so Codex review is unavailable for those runs. Reviews use the OpenAI API and incur usage charges.
 
 Pack the repository into an AI-friendly Markdown file with Repomix:
 
