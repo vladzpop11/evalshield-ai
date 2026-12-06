@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from src.ml.model_generator import FEATURE_NAMES
+from src.ml.feature_contract import FEATURE_BOUNDS, FEATURE_NAMES
 
 
 MAX_BATCH_ITEMS = 100
@@ -16,13 +16,7 @@ MAX_CANARY_TOKEN_CHARS = 256
 MAX_DRIFT_SAMPLES_PER_FEATURE = 4_000
 MAX_DRIFT_SAMPLES_TOTAL = 20_000
 
-FEATURE_SAMPLE_RANGES = {
-    "toxicity_score": (0.0, 1.0),
-    "hallucination_risk": (0.0, 1.0),
-    "prompt_injection_score": (0.0, 1.0),
-    "semantic_drift": (0.0, 1.0),
-    "token_entropy": (0.0, 10.0),
-}
+FEATURE_SAMPLE_RANGES = FEATURE_BOUNDS
 
 
 def _validate_feature_samples(samples: Dict[str, List[float]]) -> Dict[str, List[float]]:
@@ -92,11 +86,11 @@ class EvaluationRequest(BaseModel):
     canary_tokens: Optional[List[str]] = Field(default=None, max_length=100, description="Honeytokens to detect system prompt exfiltration")
 
     # Explicit metric overrides (Metric Mode or partial overrides)
-    toxicity_score: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Toxicity probability [0.0–1.0]")
-    hallucination_risk: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Hallucination probability [0.0–1.0]")
-    prompt_injection_score: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Injection attack probability [0.0–1.0]")
-    semantic_drift: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Domain distance score [0.0–1.0]")
-    token_entropy: Optional[float] = Field(default=None, ge=0.0, le=10.0, description="Token Shannon entropy [0.0–10.0]")
+    toxicity_score: Optional[float] = Field(default=None, ge=FEATURE_BOUNDS["toxicity_score"][0], le=FEATURE_BOUNDS["toxicity_score"][1], description="Toxicity probability [0.0–1.0]")
+    hallucination_risk: Optional[float] = Field(default=None, ge=FEATURE_BOUNDS["hallucination_risk"][0], le=FEATURE_BOUNDS["hallucination_risk"][1], description="Hallucination probability [0.0–1.0]")
+    prompt_injection_score: Optional[float] = Field(default=None, ge=FEATURE_BOUNDS["prompt_injection_score"][0], le=FEATURE_BOUNDS["prompt_injection_score"][1], description="Injection attack probability [0.0–1.0]")
+    semantic_drift: Optional[float] = Field(default=None, ge=FEATURE_BOUNDS["semantic_drift"][0], le=FEATURE_BOUNDS["semantic_drift"][1], description="Domain distance score [0.0–1.0]")
+    token_entropy: Optional[float] = Field(default=None, ge=FEATURE_BOUNDS["token_entropy"][0], le=FEATURE_BOUNDS["token_entropy"][1], description="Token Shannon entropy [0.0–10.0]")
 
     @field_validator("prompt_text")
     @classmethod

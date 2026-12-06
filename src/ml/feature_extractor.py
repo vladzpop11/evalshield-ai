@@ -16,6 +16,10 @@ import re
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
+from .feature_contract import (
+    FEATURE_NAMES,
+    validate_feature_mapping,
+)
 from .unicode_sanitizer import get_unicode_sanitizer
 
 
@@ -57,6 +61,8 @@ class TextFeatureExtractor:
         self.injection_regexes = [
             re.compile(p, re.IGNORECASE | re.MULTILINE) for p in self.INJECTION_PATTERNS
         ]
+
+    feature_names = FEATURE_NAMES
 
     def _tokenize(self, text: str) -> List[str]:
         """Simple whitespace and punctuation-aware word tokenization."""
@@ -193,7 +199,11 @@ class TextFeatureExtractor:
                 if v is not None and k in computed:
                     computed[k] = float(v)
 
-        return computed
+        ordered = {name: computed[name] for name in FEATURE_NAMES}
+        # Structural/range validation; it does not assert semantic parity with
+        # the independently sampled synthetic training values.
+        validate_feature_mapping(ordered)
+        return ordered
 
 
 # Thread-safe module singleton

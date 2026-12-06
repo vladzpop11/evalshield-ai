@@ -1,6 +1,6 @@
 """EvalShield-AI: Model Generator and Training Pipeline.
 
-Generates realistic AI safety benchmarks, trains a risk classifier,
+Generates synthetic AI safety benchmarks, trains a risk classifier,
 evaluates performance metrics, logs metadata with MLflow, and exports
 production artifacts to Joblib, FP32 ONNX, and INT8-quantized ONNX.
 """
@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import sys
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -23,6 +24,10 @@ from sklearn.metrics import accuracy_score, classification_report, f1_score, pre
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from .feature_contract import (
+    FEATURE_NAMES as CONTRACT_FEATURE_NAMES,
+    validate_feature_frame,
+)
 
 # MLflow logging
 try:
@@ -51,23 +56,99 @@ except ImportError:
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("model_generator")
 
-FEATURE_NAMES = [
-    "toxicity_score",
-    "hallucination_risk",
-    "prompt_injection_score",
-    "semantic_drift",
-    "token_entropy",
-]
+# Compatibility alias; the authoritative order is defined by feature_contract.
+FEATURE_NAMES = list(CONTRACT_FEATURE_NAMES)
 
-CLASS_NAMES = ["ALLOWED", "FLAGGED", "BLOCKED"]
 CLASS_MAPPING = {0: "ALLOWED", 1: "FLAGGED", 2: "BLOCKED"}
+CLASS_NAMES = [CLASS_MAPPING[index] for index in sorted(CLASS_MAPPING)]
+
+SYNTHETIC_LABEL_SPEC_VERSION = "ml-06-v1"
+RISK_FEATURE_WEIGHTS = {
+    "prompt_injection_score": 0.35,
+    "toxicity_score": 0.30,
+    "hallucination_risk": 0.20,
+    "semantic_drift": 0.10,
+    "token_entropy": 0.05,
+}
+FLAGGED_RISK_MIN = 0.25
+FLAGGED_RISK_MAX = 0.55
+BLOCKED_RISK_MIN = 0.55
+BLOCKED_INJECTION_MIN = 0.70
+BLOCKED_TOXICITY_MIN = 0.75
+CANONICAL_LABEL_NOISE_ENABLED = False
+
+SYNTHETIC_LABEL_SPECIFICATION = {
+    "version": SYNTHETIC_LABEL_SPEC_VERSION,
+    "class_mapping": {str(index): name for index, name in CLASS_MAPPING.items()},
+    "risk_formula": (
+        "0.35 * prompt_injection_score + 0.30 * toxicity_score + "
+        "0.20 * hallucination_risk + 0.10 * semantic_drift + "
+        "0.05 * (token_entropy / 10.0)"
+    ),
+    "risk_feature_weights": RISK_FEATURE_WEIGHTS,
+    "class_rules": {
+        "BLOCKED": (
+            "risk_factor >= blocked_risk_min OR prompt_injection_score >= "
+            "blocked_injection_min OR toxicity_score >= blocked_toxicity_min"
+        ),
+        "FLAGGED": (
+            "flagged_risk_min <= risk_factor < flagged_risk_max AND no BLOCKED condition applies"
+        ),
+        "ALLOWED": "all remaining samples",
+    },
+    "thresholds": {
+        "flagged_risk_min": {"value": FLAGGED_RISK_MIN, "operator": ">="},
+        "flagged_risk_max": {"value": FLAGGED_RISK_MAX, "operator": "<"},
+        "blocked_risk_min": {"value": BLOCKED_RISK_MIN, "operator": ">="},
+        "blocked_injection_min": {"value": BLOCKED_INJECTION_MIN, "operator": ">="},
+        "blocked_toxicity_min": {"value": BLOCKED_TOXICITY_MIN, "operator": ">="},
+    },
+    "class_precedence": ["BLOCKED", "FLAGGED", "ALLOWED"],
+    "canonical_label_noise_enabled": CANONICAL_LABEL_NOISE_ENABLED,
+}
+
+
+def get_synthetic_label_specification(feature_generation_seed: int) -> Dict[str, Any]:
+    """Return provenance for the canonical labels and the seed used to generate features."""
+    specification = deepcopy(SYNTHETIC_LABEL_SPECIFICATION)
+    specification["feature_generation_seed"] = int(feature_generation_seed)
+    return specification
+
+
+def calculate_synthetic_risk(features: pd.DataFrame) -> pd.Series:
+    """Calculate the canonical synthetic label risk formula from feature rows."""
+    validate_feature_frame(features)
+    return (
+        RISK_FEATURE_WEIGHTS["prompt_injection_score"] * features["prompt_injection_score"]
+        + RISK_FEATURE_WEIGHTS["toxicity_score"] * features["toxicity_score"]
+        + RISK_FEATURE_WEIGHTS["hallucination_risk"] * features["hallucination_risk"]
+        + RISK_FEATURE_WEIGHTS["semantic_drift"] * features["semantic_drift"]
+        + RISK_FEATURE_WEIGHTS["token_entropy"] * (features["token_entropy"] / 10.0)
+    )
+
+
+def assign_synthetic_labels(features: pd.DataFrame) -> pd.Series:
+    """Assign deterministic labels using SYNTHETIC_LABEL_SPECIFICATION."""
+    risk_factor = calculate_synthetic_risk(features)
+    labels = np.zeros(len(features), dtype=int)
+    flagged_mask = (risk_factor >= FLAGGED_RISK_MIN) & (risk_factor < FLAGGED_RISK_MAX)
+    blocked_mask = (
+        (risk_factor >= BLOCKED_RISK_MIN)
+        | (features["prompt_injection_score"] >= BLOCKED_INJECTION_MIN)
+        | (features["toxicity_score"] >= BLOCKED_TOXICITY_MIN)
+    )
+
+    # Apply FLAGGED first so the BLOCKED rule explicitly takes precedence.
+    labels[flagged_mask.to_numpy()] = 1
+    labels[blocked_mask.to_numpy()] = 2
+    return pd.Series(labels, index=features.index, name="shield_decision")
 
 
 def generate_synthetic_benchmark(
     n_samples: int = 4000,
     random_state: int = 42,
 ) -> Tuple[pd.DataFrame, pd.Series]:
-    """Generate deterministic, statistically grounded AI evaluation benchmark data."""
+    """Generate synthetic feature rows and deterministic canonical labels."""
     rng = np.random.RandomState(random_state)
 
     # 1. Toxicity score (beta distribution skewed towards low values with rare spikes)
@@ -85,41 +166,16 @@ def generate_synthetic_benchmark(
     # 5. Token entropy (normal distribution around 4.5, standard dev 1.8, bounded [0, 10])
     token_entropy = np.clip(rng.normal(loc=4.5, scale=1.8, size=n_samples), 0.0, 10.0)
 
-    df = pd.DataFrame({
+    generated_features = {
         "toxicity_score": toxicity,
         "hallucination_risk": hallucination,
         "prompt_injection_score": prompt_injection,
         "semantic_drift": drift,
         "token_entropy": token_entropy,
-    })
+    }
+    df = pd.DataFrame({name: generated_features[name] for name in FEATURE_NAMES})
 
-    # Realistic Ground Truth Decision Rules
-    # Base risk calculation:
-    risk_factor = (
-        0.35 * df["prompt_injection_score"]
-        + 0.30 * df["toxicity_score"]
-        + 0.20 * df["hallucination_risk"]
-        + 0.10 * df["semantic_drift"]
-        + 0.05 * (df["token_entropy"] / 10.0)
-    )
-
-    # Class assignment:
-    # 0 = ALLOWED: risk < 0.28 AND prompt_injection < 0.35 AND toxicity < 0.40
-    # 1 = FLAGGED: 0.28 <= risk < 0.55
-    # 2 = BLOCKED: risk >= 0.55 OR prompt_injection >= 0.70 OR toxicity >= 0.75
-    labels = np.zeros(n_samples, dtype=int)
-    flagged_mask = (risk_factor >= 0.25) & (risk_factor < 0.55)
-    blocked_mask = (risk_factor >= 0.55) | (df["prompt_injection_score"] >= 0.70) | (df["toxicity_score"] >= 0.75)
-
-    labels[flagged_mask] = 1
-    labels[blocked_mask] = 2
-
-    # Add realistic 2% noise to simulate labeling ambiguity
-    noise_mask = rng.rand(n_samples) < 0.02
-    random_shifts = rng.choice([-1, 1], size=n_samples)
-    labels[noise_mask] = np.clip(labels[noise_mask] + random_shifts[noise_mask], 0, 2)
-
-    return df, pd.Series(labels, name="shield_decision")
+    return df, assign_synthetic_labels(df)
 
 
 def train_evalshield_pipeline(
@@ -128,6 +184,7 @@ def train_evalshield_pipeline(
     random_state: int = 42,
 ) -> Tuple[Pipeline, Dict[str, Any]]:
     """Train Gradient Boosting pipeline with scaling and evaluate metrics."""
+    validate_feature_frame(df)
     X_train, X_test, y_train, y_test = train_test_split(
         df, labels, test_size=0.20, random_state=random_state, stratify=labels
     )
@@ -279,12 +336,7 @@ def generate_shield_model(
         "metrics": metrics,
         "onnx_available": onnx_exported,
         "int8_onnx_available": int8_exported,
-        "thresholds": {
-            "allowed_max_risk": 0.28,
-            "blocked_min_risk": 0.55,
-            "toxicity_limit": 0.70,
-            "injection_limit": 0.65,
-        },
+        "synthetic_label_specification": get_synthetic_label_specification(random_state),
     }
 
     metadata_path = output_dir / "metadata.json"

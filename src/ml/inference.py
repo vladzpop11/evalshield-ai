@@ -17,7 +17,8 @@ from typing import Any, Dict, List, Optional
 import joblib
 import numpy as np
 
-from .model_generator import CLASS_MAPPING, CLASS_NAMES, FEATURE_NAMES
+from .feature_contract import FEATURE_NAMES, validate_feature_mapping
+from .model_generator import CLASS_MAPPING, CLASS_NAMES
 
 try:
     import onnxruntime as ort
@@ -49,7 +50,7 @@ class EvalShieldEngine:
         self.ort_session: Optional[Any] = None
         self.joblib_model: Optional[Any] = None
         self.metadata: Dict[str, Any] = {}
-        self.feature_names = FEATURE_NAMES
+        self.feature_names = list(FEATURE_NAMES)
         self.backend = "uninitialized"
 
         self._initialize_model()
@@ -129,13 +130,8 @@ class EvalShieldEngine:
 
     def _extract_feature_vector(self, data: Dict[str, float]) -> np.ndarray:
         """Convert input dict to float32 numpy vector matching training features."""
-        vector = []
-        for feat in self.feature_names:
-            if feat not in data:
-                raise ValueError(f"Missing required feature: '{feat}'")
-            val = float(data[feat])
-            vector.append(val)
-        return np.array(vector, dtype=np.float32)
+        vector = validate_feature_mapping(data)
+        return np.asarray(vector, dtype=np.float32)
 
     def _evaluate_heuristic_violations(self, features: Dict[str, float]) -> List[str]:
         """Apply deterministic safety constraints and boundary policies."""

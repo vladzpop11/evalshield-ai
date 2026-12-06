@@ -59,6 +59,7 @@ from src.api.schemas import (
 from src.api.security import APIAuthConfig, documentation_urls, require_api_auth
 from src.ml.champion_challenger import ChampionChallengerRouter, get_champion_challenger_router
 from src.ml.drift_recalibration import DriftRecalibrationEngine, get_recalibration_engine
+from src.ml.feature_contract import FEATURE_NAMES
 from src.ml.feature_extractor import TextFeatureExtractor, get_feature_extractor
 from src.ml.inference import EvalShieldEngine, get_inference_engine
 from src.ml.pii_detector import PIIDetector, get_pii_detector
@@ -428,13 +429,7 @@ def _resolve_features(payload: EvaluationRequest) -> Tuple[Dict[str, float], str
     """
     if payload.prompt_text is not None and bool(payload.prompt_text.strip()):
         extractor = get_extractor()
-        overrides = {
-            "toxicity_score": payload.toxicity_score,
-            "hallucination_risk": payload.hallucination_risk,
-            "prompt_injection_score": payload.prompt_injection_score,
-            "semantic_drift": payload.semantic_drift,
-            "token_entropy": payload.token_entropy,
-        }
+        overrides = {name: getattr(payload, name) for name in FEATURE_NAMES}
         features = extractor.extract_features(
             prompt_text=payload.prompt_text,
             response_text=payload.response_text,
@@ -444,11 +439,8 @@ def _resolve_features(payload: EvaluationRequest) -> Tuple[Dict[str, float], str
 
     # Metric Mode — all fields guaranteed non-None by Pydantic validator
     return {
-        "toxicity_score": float(payload.toxicity_score),  # type: ignore[arg-type]
-        "hallucination_risk": float(payload.hallucination_risk),  # type: ignore[arg-type]
-        "prompt_injection_score": float(payload.prompt_injection_score),  # type: ignore[arg-type]
-        "semantic_drift": float(payload.semantic_drift),  # type: ignore[arg-type]
-        "token_entropy": float(payload.token_entropy),  # type: ignore[arg-type]
+        name: float(getattr(payload, name))  # type: ignore[arg-type]
+        for name in FEATURE_NAMES
     }, "metric"
 
 
