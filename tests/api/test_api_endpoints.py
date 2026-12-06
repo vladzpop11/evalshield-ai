@@ -210,14 +210,14 @@ class TestApiEndpoints:
         assert "evalshield_uptime_seconds" in body
 
     async def test_compliance_report_endpoint(self, async_client: AsyncClient):
-        """GET /model/compliance-report returns structured NIST & EU AI Act audit fields."""
+        """GET /model/compliance-report references frameworks without asserting compliance."""
         res = await async_client.get("/model/compliance-report")
         assert res.status_code == 200
         report = res.json()
         assert "frameworks" in report
         assert any("NIST AI RMF" in f for f in report["frameworks"])
         assert any("EU AI Act" in f for f in report["frameworks"])
-        assert report["compliance_status"] == "COMPLIANT"
+        assert report["compliance_status"] == "NOT_ASSESSED"
         assert "system_identification" in report
         assert "risk_classification" in report
         assert "adversarial_robustness_and_fuzzing" in report

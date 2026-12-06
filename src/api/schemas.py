@@ -297,18 +297,27 @@ class ShadowStatsResponse(BaseModel):
     recent_discrepancies: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class ModelArchitectureAndSpecsResponse(BaseModel):
+    """Typed model availability and active backend facts, with report details preserved."""
+
+    model_config = ConfigDict(extra="allow")
+
+    active_inference_backend: str
+    int8_onnx_available: Optional[bool] = None
+
+
 class ComplianceReportResponse(BaseModel):
     """Structured compliance export for NIST AI RMF 1.0 & EU AI Act Annex IV."""
     frameworks: List[str]
     report_generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     system_identification: Dict[str, Any]
     risk_classification: Dict[str, Any]
-    model_architecture_and_specs: Dict[str, Any]
+    model_architecture_and_specs: ModelArchitectureAndSpecsResponse
     adversarial_robustness_and_fuzzing: Dict[str, Any]
     data_governance_and_drift_controls: Dict[str, Any]
     explainability_and_decision_logic: Dict[str, Any]
     human_oversight_and_shadow_telemetry: Dict[str, Any]
-    compliance_status: Literal["COMPLIANT", "PROVISIONALLY_COMPLIANT", "NON_COMPLIANT"]
+    compliance_status: Literal["NOT_ASSESSED"]
 
 
 class RedTeamSimulateRequest(BaseModel):

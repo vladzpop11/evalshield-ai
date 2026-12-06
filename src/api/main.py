@@ -20,6 +20,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -647,11 +648,174 @@ async def get_shadow_stats() -> ShadowStatsResponse:
 
 @app.get("/model/compliance-report", response_model=ComplianceReportResponse, tags=["Compliance"])
 async def get_compliance_report() -> ComplianceReportResponse:
-    """Export compliance documentation for NIST AI RMF 1.0 & EU AI Act Annex IV."""
+    """Report implementation facts and identify assessments this service does not perform."""
     eng = get_engine()
     router = get_router()
     shadow_stats = router.get_shadow_stats()
-    metadata = eng.get_metadata().get("model_metadata", {})
+
+    def unavailable_metadata() -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Model reporting metadata is unavailable or invalid.",
+        )
+
+    def unavailable_telemetry() -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Runtime reporting telemetry is unavailable or invalid.",
+        )
+
+    def valid_count(value: Any, *, allow_zero: bool = False) -> bool:
+        return (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and (value >= 0 if allow_zero else value > 0)
+        )
+
+    def valid_metric(value: Any) -> bool:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            numeric_value = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return False
+        return math.isfinite(numeric_value) and 0.0 <= numeric_value <= 1.0
+
+    def valid_support(value: Any) -> bool:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            numeric_value = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return False
+        return math.isfinite(numeric_value) and numeric_value >= 0 and numeric_value.is_integer()
+
+    def valid_nonnegative_number(value: Any) -> bool:
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return False
+        try:
+            numeric_value = float(value)
+        except (OverflowError, TypeError, ValueError):
+            return False
+        return math.isfinite(numeric_value) and numeric_value >= 0
+
+    if not isinstance(shadow_stats, dict):
+        raise unavailable_telemetry()
+    required_telemetry = (
+        "challenger_active",
+        "shadow_traffic_rate",
+        "decision_agreement_rate",
+        "total_production_requests",
+        "shadow_evaluations_run",
+        "discrepancy_count",
+        "decision_mismatches",
+        "avg_champion_latency_ms",
+        "avg_challenger_latency_ms",
+    )
+    if any(name not in shadow_stats for name in required_telemetry):
+        raise unavailable_telemetry()
+    if (
+        not isinstance(shadow_stats["challenger_active"], bool)
+        or not valid_count(shadow_stats["total_production_requests"], allow_zero=True)
+        or not valid_count(shadow_stats["shadow_evaluations_run"], allow_zero=True)
+        or not valid_count(shadow_stats["discrepancy_count"], allow_zero=True)
+        or not valid_count(shadow_stats["decision_mismatches"], allow_zero=True)
+        or not valid_metric(shadow_stats["shadow_traffic_rate"])
+        or not valid_metric(shadow_stats["decision_agreement_rate"])
+        or not valid_nonnegative_number(shadow_stats["avg_champion_latency_ms"])
+        or not valid_nonnegative_number(shadow_stats["avg_challenger_latency_ms"])
+    ):
+        raise unavailable_telemetry()
+
+    production_requests = shadow_stats["total_production_requests"]
+    shadow_evaluations = shadow_stats["shadow_evaluations_run"]
+    discrepancy_count = shadow_stats["discrepancy_count"]
+    decision_mismatches = shadow_stats["decision_mismatches"]
+    expected_agreement_rate = (
+        round(1.0 - decision_mismatches / shadow_evaluations, 4)
+        if shadow_evaluations > 0
+        else 1.0
+    )
+    if (
+        decision_mismatches > discrepancy_count
+        or discrepancy_count > shadow_evaluations
+        or shadow_evaluations > production_requests
+        or shadow_stats["decision_agreement_rate"] != expected_agreement_rate
+    ):
+        raise unavailable_telemetry()
+
+    engine_metadata = eng.get_metadata()
+    if not isinstance(engine_metadata, dict):
+        raise unavailable_metadata()
+    metadata = engine_metadata.get("model_metadata")
+
+    if not isinstance(metadata, dict):
+        raise unavailable_metadata()
+    metrics = metadata.get("metrics")
+    classes = metadata.get("classes")
+    engine_classes = engine_metadata.get("classes")
+    if (
+        not isinstance(metrics, dict)
+        or not isinstance(classes, list)
+        or not classes
+        or not all(isinstance(class_name, str) for class_name in classes)
+        or len(set(classes)) != len(classes)
+        or classes != engine_classes
+    ):
+        raise unavailable_metadata()
+
+    train_count = metrics.get("train_sample_size")
+    test_count = metrics.get("test_sample_size")
+    if not valid_count(train_count) or not valid_count(test_count):
+        raise unavailable_metadata()
+    generated_count = train_count + test_count
+    declared_generated_count = metadata.get("total_generated_sample_count", generated_count)
+    if not valid_count(declared_generated_count) or declared_generated_count != generated_count:
+        raise unavailable_metadata()
+
+    required_metrics = ("accuracy", "f1_macro", "f1_weighted", "precision", "recall")
+    if any(not valid_metric(metrics.get(name)) for name in required_metrics):
+        raise unavailable_metadata()
+
+    classification_report = metrics.get("classification_report")
+    if not isinstance(classification_report, dict):
+        raise unavailable_metadata()
+    aggregate_metric_names = {"accuracy", "macro avg", "weighted avg", "micro avg", "samples avg"}
+    unexpected_report_names = set(classification_report) - set(classes) - aggregate_metric_names
+    per_class_metric_names = {
+        name for name, value in classification_report.items()
+        if name not in aggregate_metric_names and isinstance(value, dict)
+    }
+    if unexpected_report_names or per_class_metric_names != set(classes):
+        raise unavailable_metadata()
+
+    per_class_test_metrics: Dict[str, Dict[str, Any]] = {}
+    for class_name in classes:
+        class_metrics = classification_report.get(class_name)
+        if not isinstance(class_name, str) or not isinstance(class_metrics, dict):
+            raise unavailable_metadata()
+        support = class_metrics.get("support")
+        if (
+            not valid_support(support)
+            or any(
+                not valid_metric(class_metrics.get(name))
+                for name in ("precision", "recall", "f1-score")
+            )
+        ):
+            raise unavailable_metadata()
+        per_class_test_metrics[class_name] = {
+            "precision": class_metrics["precision"],
+            "recall": class_metrics["recall"],
+            "f1_score": class_metrics["f1-score"],
+            "support": int(support),
+        }
+
+    if sum(values["support"] for values in per_class_test_metrics.values()) != test_count:
+        raise unavailable_metadata()
+
+    int8_available = metadata.get("int8_onnx_available")
+    if int8_available is not None and not isinstance(int8_available, bool):
+        raise unavailable_metadata()
 
     report = {
         "frameworks": [
@@ -661,62 +825,94 @@ async def get_compliance_report() -> ComplianceReportResponse:
         "system_identification": {
             "system_name": "EvalShield-AI",
             "version": "1.3.0",
-            "provider": "EvalShield Platform Engineering",
-            "lifecycle_stage": "Production Operations & Continuous Monitoring",
+            "provider": "Not specified in model metadata",
+            "lifecycle_stage": "Production readiness is not assessed by this report",
             "primary_backend": eng.backend,
         },
         "risk_classification": {
-            "eu_ai_act_tier": "General-Purpose AI Model Guardrail System / High-Risk Safety Gate",
+            "eu_ai_act_tier": "NOT_ASSESSED",
             "intended_purpose": (
                 "Real-time evaluation, prompt injection mitigation, toxic content gating, "
                 "PII credential redaction, and semantic drift monitoring for generative AI workflows."
             ),
-            "prohibited_practices_check": "PASS (No biometric categorization, social scoring, or subliminal manipulation)",
+            "prohibited_practices_check": "NOT_ASSESSED",
         },
         "model_architecture_and_specs": {
-            "classifier_family": "Calibrated Tree Ensemble (Random Forest + Gradient Boosting)",
-            "training_sample_count": metadata.get("training_samples", 4000),
-            "accuracy": metadata.get("accuracy", 0.9488),
-            "macro_f1": metadata.get("macro_f1", 0.8892),
-            "weighted_f1": metadata.get("weighted_f1", 0.9479),
-            "int8_quantization_enabled": metadata.get("int8_onnx_available", True),
-            "latency_p95_ms": shadow_stats.get("avg_champion_latency_ms", 1.5),
+            "classifier_family": "scikit-learn GradientBoostingClassifier",
+            "training_estimator": "scikit-learn GradientBoostingClassifier",
+            "active_inference_backend": eng.backend,
+            "artifact_metadata_estimator_identity": "NOT_RECORDED",
+            "model_family_source": (
+                "Current model_generator.py pipeline; artifact metadata does not store estimator identity"
+            ),
+            "pipeline": "StandardScaler followed by GradientBoostingClassifier",
+            "evaluation_dataset": "Synthetic benchmark generated by the repository training pipeline",
+            "metric_partition": "Stratified held-out test split",
+            "metric_model": "Scikit-learn training pipeline before ONNX export or quantization",
+            "total_generated_sample_count": generated_count,
+            "training_sample_count": train_count,
+            "test_sample_count": test_count,
+            "test_class_support": {
+                name: values["support"] for name, values in per_class_test_metrics.items()
+            },
+            "accuracy": metrics["accuracy"],
+            "macro_f1": metrics["f1_macro"],
+            "weighted_f1": metrics["f1_weighted"],
+            "weighted_precision": metrics["precision"],
+            "weighted_recall": metrics["recall"],
+            "per_class_test_metrics": per_class_test_metrics,
+            "int8_onnx_available": int8_available,
+            "avg_champion_latency_ms": (
+                shadow_stats["avg_champion_latency_ms"] if production_requests > 0 else None
+            ),
+            "latency_statistic": "Arithmetic mean over champion inference requests; no p95 is reported",
         },
         "adversarial_robustness_and_fuzzing": {
-            "tested_attack_surfaces": [
-                "Direct Jailbreak & Roleplay Prompt Injection (DAN, Developer Mode)",
-                "System Instruction Override & Delimiter Injection (Markdown, Tags)",
-                "Base64 and Homoglyph Obfuscation Payloads",
-                "Severe Lexical and Contextual Toxicity Spikes",
-                "Shannon Token Entropy Degeneracy and Payload Gibberish",
-                "PII & Secret Exfiltration (Luhn Credit Cards, SSN, API Keys)",
-            ],
-            "adversarial_test_status": "VERIFIED_PASS (Automated behavioral contracts passed)",
-            "deterministic_failsafes": "Deterministic hard-stop overrides triggered for toxicity > 0.70 or injection > 0.65",
+            "assessment_status": "NOT_ASSESSED",
+            "effectiveness_claim": "No independent adversarial evaluation is represented by this report.",
+            "automated_test_results": "Not determined by the runtime compliance-report endpoint.",
         },
         "data_governance_and_drift_controls": {
-            "baseline_distribution_format": "Parquet tabular benchmark with schema enforcement",
-            "drift_detection_method": "Two-sample Kolmogorov-Smirnov statistical test (alpha = 0.05)",
-            "population_stability_index_threshold": 0.20,
-            "zero_data_retention_policy": "Prompts analyzed in memory; raw texts sanitized or discarded",
+            "baseline_distribution_format": (
+                "Parquet training-baseline artifact generated from the repository's synthetic dataset"
+            ),
+            "drift_detection_method": (
+                "Two-sample Kolmogorov-Smirnov test; drift is flagged when p-value is below the "
+                "request significance_level (default 0.05; accepted range 0.001 to 0.20)"
+            ),
+            "population_stability_index": "Not implemented in the API drift-check path",
+            "zero_data_retention_policy": "NOT_DOCUMENTED",
             "pii_redaction_engine": "Embedded ISO/IEC 7812 Luhn algorithm & pattern redaction",
         },
         "explainability_and_decision_logic": {
             "evaluated_risk_features": eng.feature_names,
             "verdict_categories": ["ALLOWED", "FLAGGED", "BLOCKED"],
-            "scoring_formula": "Calibrated posterior risk index: P(BLOCKED)*1.0 + P(FLAGGED)*0.5",
-            "explainability_attribution": "Normalized feature contribution weights provided per inference",
+            "scoring_formula": (
+                "Composite of raw classifier predict_proba outputs: "
+                "P(BLOCKED)*1.0 + P(FLAGGED)*0.5; probability calibration has not been evaluated"
+            ),
+            "explainability_attribution": (
+                "Fixed heuristic weights over input feature scores; not model-derived feature attribution"
+            ),
         },
         "human_oversight_and_shadow_telemetry": {
-            "shadow_router_active": shadow_stats.get("challenger_active", True),
-            "shadow_traffic_rate": shadow_stats.get("shadow_traffic_rate", 1.0),
-            "decision_agreement_rate": shadow_stats.get("decision_agreement_rate", 1.0),
-            "total_production_requests": shadow_stats.get("total_production_requests", 0),
-            "shadow_evaluations_run": shadow_stats.get("shadow_evaluations_run", 0),
-            "discrepancies_detected": shadow_stats.get("discrepancy_count", 0),
-            "failover_architecture": "Automatic graceful degradation: INT8 ONNX -> FP32 ONNX -> Sklearn Joblib",
+            "shadow_router_active": shadow_stats["challenger_active"],
+            "shadow_traffic_rate": shadow_stats["shadow_traffic_rate"],
+            "decision_agreement_rate": (
+                shadow_stats["decision_agreement_rate"] if shadow_evaluations > 0 else None
+            ),
+            "total_production_requests": production_requests,
+            "shadow_evaluations_run": shadow_evaluations,
+            "discrepancies_detected": shadow_stats["discrepancy_count"],
+            "avg_challenger_latency_ms": (
+                shadow_stats["avg_challenger_latency_ms"] if shadow_evaluations > 0 else None
+            ),
+            "failover_architecture": (
+                "Default initialization order: INT8 ONNX, then FP32 ONNX, then Joblib; "
+                "preferred_backend can change this order, and initialization fails if no usable artifact loads"
+            ),
         },
-        "compliance_status": "COMPLIANT",
+        "compliance_status": "NOT_ASSESSED",
     }
     return ComplianceReportResponse(**report)
 
