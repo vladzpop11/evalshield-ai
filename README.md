@@ -1,6 +1,6 @@
 # EvalShield-AI
 
-> **Production-Grade End-to-End Test Suite & MLOps Guardrail Pipeline for AI Systems**
+> **AI guardrail and ML quality-engineering project**
 
 [![CI/CD Pipeline](https://github.com/vladzpop11/evalshield-ai/actions/workflows/ci-cd-pipeline.yml/badge.svg)](https://github.com/vladzpop11/evalshield-ai/actions)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
@@ -8,9 +8,6 @@
 [![ONNX Runtime INT8](https://img.shields.io/badge/ONNX_Runtime-INT8_Quantized-005CED.svg)](https://onnxruntime.ai)
 [![Pandera](https://img.shields.io/badge/Pandera-Contract_Validation-FF6F00.svg)](https://pandera.readthedocs.io)
 [![Playwright](https://img.shields.io/badge/Playwright-E2E_%26_A11y-45ba4b.svg)](https://playwright.dev)
-[![WCAG 2.2 AA](https://img.shields.io/badge/Accessibility-WCAG_2.2_AA-6C5CE7.svg)](https://www.w3.org/WAI/standards-guidelines/wcag/)
-[![NIST AI RMF 1.0](https://img.shields.io/badge/Compliance-NIST_AI_RMF_1.0-22c55e.svg)](https://www.nist.gov/itl/ai-risk-management-framework)
-[![EU AI Act](https://img.shields.io/badge/Compliance-EU_AI_Act_Annex_IV-2563eb.svg)](https://artificialintelligenceact.eu/)
 
 ---
 
@@ -38,7 +35,7 @@ flowchart TD
 
     subgraph Governance & Observability
         RESP --> PROM[Prometheus /metrics]
-        RESP --> NIST[NIST & EU AI Act Report]
+        RESP --> REPORT[Implementation report\nNOT_ASSESSED]
         RESP --> SHADOW[/model/shadow-stats]
         RESP --> DRIFT[Two-Sample KS Drift Monitor]
     end
@@ -69,7 +66,7 @@ evalshield-ai/
 │   │   │   ├── evalshield_model.onnx      # Full-precision FP32 ONNX fallback
 │   │   │   ├── evalshield_model.joblib    # Scikit-learn Joblib pipeline fallback
 │   │   │   ├── baseline_distribution.parquet # 4,000 synthetic benchmark records
-│   │   │   ├── metadata.json              # Hyperparameters, metrics & schema
+│   │   │   ├── metadata.json              # Artifact metrics/schema; new runs include label provenance
 │   │   │   └── discrepancy_log.jsonl      # Async shadow routing discrepancy log
 │   │   ├── champion_challenger.py     # Asynchronous shadow evaluation router
 │   │   ├── drift_recalibration.py     # Adaptive dynamic drift recalibration engine
@@ -103,18 +100,24 @@ evalshield-ai/
 │   │   ├── specs/
 │   │   │   ├── dashboard.spec.ts      # End-to-end interactive workflow tests
 │   │   │   ├── visual.spec.ts         # Visual & responsive viewport tests
-│   │   │   └── a11y.spec.ts           # WCAG 2.2 AA automated accessibility audits
+│   │   │   └── a11y.spec.ts           # Automated accessibility checks
 │   │   ├── playwright.config.ts       # Playwright configuration
 │   │   └── package.json               # Node.js dependencies (@axe-core/playwright, etc.)
 │   └── performance/
 │       └── load-test.js               # k6 load testing script with stages & SLA thresholds
-├── index.html                         # WCAG 2.2 AA compliant interactive shield dashboard
+├── index.html                         # Interactive shield dashboard
 ├── requirements.txt                   # Locked Python dependencies
 ├── pytest.ini                         # Pytest runner configuration
 └── README.md                          # Architecture, verification & deployment manual
 ```
 
 ---
+
+## Synthetic Training Label Specification
+
+New model-generation runs use the versioned `ml-06-v1` synthetic label specification in `src/ml/model_generator.py`. It computes risk as `0.35 * prompt_injection_score + 0.30 * toxicity_score + 0.20 * hallucination_risk + 0.10 * semantic_drift + 0.05 * (token_entropy / 10.0)`. Class indices are `0 = ALLOWED`, `1 = FLAGGED`, and `2 = BLOCKED`. BLOCKED applies when risk is `>= 0.55`, injection is `>= 0.70`, or toxicity is `>= 0.75`; otherwise FLAGGED applies for `0.25 <= risk < 0.55`, and all remaining samples are ALLOWED. BLOCKED takes precedence. Canonical label perturbation is disabled; generated metadata records the specification version and feature-generation seed.
+
+This specification describes future generator runs. The checked-in model artifacts and their metadata have not been regenerated or retroactively attributed to `ml-06-v1`; their exact label-generation provenance remains unverified.
 
 ## 3. Platform Capabilities & Innovations
 
@@ -128,12 +131,12 @@ evalshield-ai/
 - **Metric Mode:** Programmatic ingestion of pre-computed float scores with optional partial overrides.
 
 ### B. INT8 Dynamic ONNX Quantization & LRU Caching
-- **INT8 Quantization:** `evalshield_model_int8.onnx` generated via ONNX Runtime dynamic quantization, achieving ~40% latency reduction.
-- **LRU Semantic Cache:** SHA-256 feature fingerprint cache (512 slots) serving repeated inputs at `0.0 ms` latency.
+- **INT8 Quantization:** `evalshield_model_int8.onnx` was generated via ONNX Runtime dynamic quantization. No current benchmark result is claimed here for latency or accuracy impact.
+- **LRU Semantic Cache:** SHA-256 feature fingerprint cache with 512 slots. Cache behavior is implemented, but no fixed cache-hit latency is claimed.
 - **3-Tier Failover:** INT8 ONNX $\to$ FP32 ONNX $\to$ Scikit-Learn Joblib pipeline.
 
 ### C. Champion / Challenger Shadow Router
-- Zero added latency for production callers: Champion responds synchronously while Challenger evaluates mirrored traffic asynchronously via `ThreadPoolExecutor`.
+- Champion responses are synchronous while challenger evaluations are scheduled asynchronously via `ThreadPoolExecutor`. End-to-end latency impact has not been established here.
 - Tracks real-time decision agreement rates, latency deltas, and logs divergence to `discrepancy_log.jsonl`.
 - Live stats endpoint: `GET /model/shadow-stats`.
 
@@ -146,14 +149,14 @@ evalshield-ai/
 - **Redaction Support:** Replaces sensitive values with non-reversible masked placeholders (`[REDACTED_EMAIL]`, `[REDACTED_CREDIT_CARD]`, etc.).
 
 ### E. Risk Explainability & Attribution
-- **Normalized Factor Attribution:** Generates explainability weights (`risk_contributions`) per inference that sum to 100%, enabling transparent attribution compliant with EU AI Act Article 13.
+- **Heuristic attribution:** Reports fixed heuristic weights over input feature scores. These are not model-derived feature attributions and do not establish compliance with explainability requirements.
 
 ### F. Real-Time Token Streaming Guardrail (`/evaluate/stream`)
 - **Server-Sent Events (SSE):** Streaming interface for LLM pipelines yielding chunk-by-chunk validation with instant `ABORT_STREAM` signals when safety constraints are breached mid-generation.
 
-### G. Observability & Regulatory Compliance
+### G. Observability & Compliance-Report Limitations
 - **Prometheus Scraper:** `GET /metrics` exposes real-time counters, mode breakdowns, cache hits, PII detections, shadow stats, and p50/p95/p99 quantiles alongside PromQL `_sum` and `_count` series.
-- **Audit Export:** `GET /model/compliance-report` outputs structured technical documentation aligned with **NIST AI RMF 1.0** and **EU AI Act Regulation (EU) 2024/1689 Annex IV**.
+- **Implementation report:** `GET /model/compliance-report` summarizes selected implementation and runtime facts and marks compliance and other assessments `NOT_ASSESSED`. It does not assess alignment with NIST AI RMF or the EU AI Act, assign a regulatory risk tier, or establish legal compliance. See the [compliance-report API migration note](docs/compliance-report-api.md).
 
 ### H. Unicode Homoglyph & Zero-Width Sanitizer + Canary Leak Trap
 - **Unicode Sanitizer:** Defeats obfuscated prompt injection attacks by:
@@ -246,7 +249,7 @@ uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 - Interactive Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs)
 - Prometheus Metrics: [http://localhost:8000/metrics](http://localhost:8000/metrics)
-- NIST & EU AI Act Report: [http://localhost:8000/model/compliance-report](http://localhost:8000/model/compliance-report)
+- Implementation-facts report (`NOT_ASSESSED`): [http://localhost:8000/model/compliance-report](http://localhost:8000/model/compliance-report). See the [response migration note](docs/compliance-report-api.md).
 - Shadow Router Telemetry: [http://localhost:8000/model/shadow-stats](http://localhost:8000/model/shadow-stats)
 
 ### API Authentication Modes
@@ -342,39 +345,39 @@ Start the local dashboard server from the repository root before opening that UR
 
 ## 6. Running the Test Suites
 
-### Full Suite Run (109 Automated Tests)
+### Full Suite Run
 ```bash
 pytest tests/ml_quality tests/api -v
 ```
 
-### A. ML Quality, Fuzzing, PII, Unicode, RedShield & Drift Recalibration Tests (72 Tests)
+### A. ML Quality, Fuzzing, PII, Unicode, RedShield & Drift Recalibration Tests
 ```bash
 pytest tests/ml_quality -v
 ```
 Runs:
-- `test_adversarial_fuzzing.py`: 17 jailbreak, homoglyph, Base64, and boundary tests.
-- `test_red_team.py`: 10 genetic mutation fuzzer, ASR tracking & cryptographic receipt tests.
-- `test_unicode_canary.py`: 7 zero-width character, homoglyph, and canary leak tests.
-- `test_pii_detector.py`: 8 ISO/IEC 7812 Luhn card, SSN, API key, and redaction tests.
-- `test_drift_recalibration.py`: 3 closed-loop dynamic drift adaptation and history tests.
-- `test_champion_challenger.py`: 6 async shadow dispatch, discrepancy, and telemetry tests.
-- `test_data_contracts.py`: 11 Pandera schema boundary & null rejection tests.
-- `test_model_behavior.py`: 6 CheckList behavioral tests (MFT, INV, DIR).
-- `test_metrics_drift.py`: 4 Kolmogorov-Smirnov 2-sample & PSI drift detection tests.
+- `test_adversarial_fuzzing.py`: jailbreak, homoglyph, Base64, and boundary checks.
+- `test_red_team.py`: genetic mutation, ASR tracking, and receipt checks.
+- `test_unicode_canary.py`: zero-width character, homoglyph, and canary checks.
+- `test_pii_detector.py`: Luhn, SSN, API-key, and redaction checks.
+- `test_drift_recalibration.py`: drift adaptation and history checks.
+- `test_champion_challenger.py`: shadow dispatch, discrepancy, and telemetry checks.
+- `test_data_contracts.py`: Pandera schema-boundary and null-rejection checks.
+- `test_model_behavior.py`: CheckList behavioral checks (MFT, INV, DIR).
+- `test_metrics_drift.py`: Kolmogorov-Smirnov and PSI drift checks.
 
-### B. API Integration & SDK Decorator Tests (37 Tests)
+### B. API Integration & SDK Decorator Tests
 ```bash
 pytest tests/api -v
 ```
 Runs:
-- `test_api_endpoints.py`: 26 async tests verifying `/health`, `/metrics`, `/evaluate/stream`, `/drift/recalibrate`, `/red-team/simulate`, `/red-team/mutations`, `/model/compliance-report`, `/model/shadow-stats`, PII redaction, explainability weights, batch evaluation, batch canary leaks, streaming canary leaks, and input DoS boundary defenses.
-- `test_sdk.py`: 11 tests verifying `EvalShieldClient` (sync & async evaluation, sync & async red-team campaigns) and `@guard.protect` decorator (blocking, PII auto-sanitization, canary leak traps, and fallback value mode).
+- `test_api_endpoints.py`: endpoint, PII, explainability, batch, streaming, canary, and request-boundary checks.
+- `test_sdk.py`: `EvalShieldClient` and `@guard.protect` decorator checks.
 
 ### C. Frontend E2E, Visual & Accessibility Tests
 ```bash
 cd tests/e2e_ui
 npm test
-npm run test:a11y    # WCAG 2.2 AA audit (0 violations)
+npm run test:a11y    # Automated accessibility checks; not a certification
 npm run test:visual  # Responsive viewport validation
 ```
 
@@ -414,22 +417,45 @@ docker compose -f docker/docker-compose.yml down -v
 
 ---
 
-## 8. Quality Gates & SLA Thresholds
+## 8. Evaluation Scope and Quality Checks
 
-| Metric | Target SLA | Test Enforcement | Status |
-| :--- | :--- | :--- | :--- |
-| **Model Accuracy** | $\ge 85.0\%$ | `test_metrics_drift.py` | **94.88%** PASS |
-| **Model Macro F1** | $\ge 80.0\%$ | `test_metrics_drift.py` | **88.92%** PASS |
-| **Single Inference Latency** | $< 30\text{ ms}$ | `test_model_behavior.py` | **1.5 ms** PASS |
-| **Adversarial Fuzzing** | $100\%$ attack detection | `test_adversarial_fuzzing.py` | **17/17** PASS |
-| **RedShield Genetic Fuzzing** | Multi-round mutation campaigns & ASR | `test_red_team.py` | **10/10** PASS |
-| **Unicode & Canary Defense** | $100\%$ evasion detection | `test_unicode_canary.py` | **7/7** PASS |
-| **PII & Secret Redaction** | $100\%$ Luhn & credential detection | `test_pii_detector.py` | **8/8** PASS |
-| **Drift Recalibration** | Dynamic threshold adaptation | `test_drift_recalibration.py` | **3/3** PASS |
-| **Python SDK & Guard Decorator** | In-process & remote verification | `test_sdk.py` | **11/11** PASS |
-| **API Endpoints & Red-Team Routing** | 100% endpoint conformance | `test_api_endpoints.py` | **26/26** PASS |
-| **Champion / Challenger Shadow** | Zero user latency impact | `test_champion_challenger.py` | **6/6** PASS |
-| **API p95 Response Time** | $< 120\text{ ms}$ (40 VUs) | `load-test.js` (k6) | **PASS** |
-| **API Error Rate** | $< 1.0\%$ | `load-test.js` (k6) | **PASS** |
-| **Accessibility Compliance** | $0$ WCAG 2.2 AA Violations | `a11y.spec.ts` (Axe-Core) | **0 Violations** PASS |
-| **Data Contract Integrity** | $100\%$ schema conformity | `test_data_contracts.py` (Pandera) | **PASS** |
+### Versioned model feature contract
+
+The structural model-input contract is `evalshield-feature-v1`. Its ordered
+features are `toxicity_score`, `hallucination_risk`, `prompt_injection_score`,
+`semantic_drift`, and `token_entropy`; each is a finite real number with an
+inclusive range of `[0, 1]`, except `token_entropy`, which uses `[0, 10]`.
+Missing model features are rejected. Text extraction retains its current
+feature-specific empty-input defaults and clipping behavior.
+
+Training and inference share these names, positions, types, and bounds, but
+their feature-generation semantics differ: training currently samples
+independent synthetic numeric values, while inference derives lexical and
+statistical heuristics from text. Structural consistency does **not** establish
+semantic or distribution parity; genuine training/inference parity remains
+unresolved. See `src/ml/feature_contract.py` for the versioned definitions and
+limitations.
+
+The proposed feature-only text dataset, scenario label-policy draft, annotation
+provenance, grouped split validator, and privacy boundaries are documented in
+[`docs/ml-dataset-contract.md`](docs/ml-dataset-contract.md). No text corpus or
+independent human-labeled dataset is currently claimed to exist.
+The deterministic scenario registry foundation is described in
+[`docs/ml-scenario-generator.md`](docs/ml-scenario-generator.md); it does not
+generate or retain a dataset. The approved V2 variant text is recorded in the
+[ML-12F.2 source specification](docs/ml-12f.2-approved-72-variant-specification.md).
+
+The repository includes unit, API, ML-quality, UI, accessibility and load-test
+suites. Run the relevant suite in the intended environment and report its
+current result; historical test counts are not release evidence by themselves.
+The checks listed here do not establish a production latency SLA or a safety
+guarantee.
+
+The current ML-06 training benchmark generates independent synthetic numeric
+features and assigns labels with a deterministic formula. Metrics against those
+labels measure agreement with that formula, not independent real-world safety
+performance. The checked-in model artifacts have not been regenerated or
+retroactively verified as having `ml-06-v1` provenance. Accordingly, this
+README does not present historical accuracy, F1, latency, or attack-detection
+figures as validated production SLAs or safety guarantees. No independent
+real-world evaluation result is established here.
